@@ -7,16 +7,16 @@ rules = {
     "created_date_null_rule": "CREATED_DATE IS NOT NULL"
     }
 
-@dp.table(name = "citypulse_only_databricks.bronze.df_bronze")
-def bronze():
-    df_bronze = spark.readStream.format("cloudfiles")\
+@dp.table(name = "citypulse_only_databricks.bronze.nyc311_bronze")
+def nyc311_bronze():
+    df_nyc311_bronze = spark.readStream.format("cloudfiles")\
     .option("cloudFiles.format", "json")\
     .option("cloudFiles.schemaLocation", "/Volumes/citypulse_only_databricks/data_structure/data_structure")\
-    .option("checkpointLocation", "/Volumes/citypulse_only_databricks/checkpoints/nyc311_checkpoint")\
+    .option("checkpointLocation", "/Volumes/citypulse_only_databricks/checkpoint/nyc311_checkpoint")\
     .option("cloudFiles.inferColumnTypes", "true")\
     .load("/Volumes/citypulse_only_databricks/landing_zone/nyc311_landing_zone")\
     .withColumn("date_ingestion", current_timestamp())
-    return df_bronze
+    return df_nyc311_bronze
 
 
 @dp.table(name = "citypulse_only_databricks.bronze.dohmh_bronze")
@@ -24,18 +24,18 @@ def dohmh_bronze():
     df_dohmh_bronze = spark.readStream.format("cloudfiles")\
     .option("cloudFiles.format", "json")\
     .option("cloudFiles.schemaLocation", "/Volumes/citypulse_only_databricks/data_structure/dohmh")\
-    .option("checkpointLocation", "/Volumes/citypulse_only_databricks/checkpoints/dohmh_checkpoint")\
+    .option("checkpointLocation", "/Volumes/citypulse_only_databricks/checkpoint/dohmh_checkpoint")\
     .option("cloudFiles.inferColumnTypes", "true")\
     .load("/Volumes/citypulse_only_databricks/landing_zone/dohmh_landing_zone")\
     .withColumn("date_ingestion", current_timestamp())
     return df_dohmh_bronze
 
 
-@dp.table(name = "df_silver_incident")
-@dp.expect_all_or_fail(rules)
-def silver_incident():
-    df_silver_inc = spark.readStream.table("citypulse_only_databricks.bronze.df_bronze")
-    df_silver_inc = df_silver_inc.select(
+@dp.table(name = "nyc311_silver_incident")
+@dp.expect_all_or_drop(rules)
+def nyc311_silver_incident():
+    df_nyc311_silver_inc = spark.readStream.table("citypulse_only_databricks.bronze.nyc311_bronze")
+    df_nyc311_silver_inc = df_silver_inc.select(
         col("unique_key").cast("integer"),
         col("agency"),
         col("agency_name"),
@@ -48,13 +48,13 @@ def silver_incident():
         col("created_date").cast("timestamp"),
         col("closed_date").cast("timestamp"),
         col("date_ingestion"))
-    return df_silver_inc
+    return df_nyc311_silver_inc
 
 
-@dp.table(name = "df_silver_complaint")
+@dp.table(name = "nyc311_silver_complaint")
 def silver_complaint():
-    df_silver_com = spark.readStream.table("citypulse_only_databricks.bronze.df_bronze")
-    df_silver_com = df_silver_com.select(
+    df_nyc311_silver_com = spark.readStream.table("citypulse_only_databricks.bronze.nyc311_bronze")
+    df_nyc311_silver_com = df_silver_com.select(
                       col("unique_key").cast("int"),
                       col("borough"),
                       col("complaint_type"), 
@@ -66,11 +66,11 @@ def silver_complaint():
                       col("latitude").cast("double"),
                       col("longitude").cast("double")
                       )
-    return df_silver_com
+    return df_nyc311_silver_com
 
 
-@dp.temporary_view(name = "acs_silver")
-def acs_silver():
+@dp.temporary_view(name = "silver_acs")
+def silver_acs():
     df_silver_acs = spark.read.table("citypulse_only_databricks.bronze.acs_bronze")
     df_silver_acs = df_silver_acs.withColumn(
         "borough",
@@ -106,22 +106,22 @@ def silver_dohmh():
     return df_silver_dohmh
 
 
-@dp.materialized_view(name = "citypulse_only_databricks.gold.df_gold_incident")
-def gold_incident():
-    df_gold_inc = spark.read.table("df_silver_incident")
+@dp.materialized_view(name = "citypulse_only_databricks.gold.nyc311_gold_incident")
+def nyc311_gold_incident():
+    df_gold_inc = spark.read.table("nyc311_silver_incident")
     df_gold_inc = df_gold_inc.groupBy("borough").agg(count("unique_key").alias("total_incidents"))
     return df_gold_inc
 
 
 @dp.materialized_view(name = "citypulse_only_databricks.gold.df_gold_complaint")
-def gold_complaint():
-    df_gold_com = spark.read.table("df_silver_complaint")
+def nyc311_gold_complaint():
+    df_gold_com = spark.read.table("nyc311_silver_complaint")
     df_gold_com = df_gold_com.groupBy("complaint_type").agg(count("unique_key").alias("total_complaints"))
     return df_gold_com
 
-@dp.materialized_view(name = "citypulse_only_databricks.gold.df_gold_complaint_unsanitary")
-def gold_complaint_unsanitary():
-    df_gold_com_unsanitary = spark.read.table("df_silver_complaint")
+@dp.materialized_view(name = "citypulse_only_databricks.gold.nyc311_gold_complaint_unsanitary")
+def nyc311_gold_complaint_unsanitary():
+    df_gold_com_unsanitary = spark.read.table("nyc311_silver_complaint")
     df_gold_com_unsanitary = df_gold_com_unsanitary.filter(col("complaint_type") == "Unsanitary Condition")
     df_gold_com_unsanitary = df_gold_com_unsanitary.groupBy("borough").agg(count("unique_key").alias("total_unsanitary_complaints"))
     return df_gold_com_unsanitary
@@ -146,9 +146,9 @@ def gold_dohmh():
 def gold_borough_insights():
     df_gold_borough_insights = spark.read.table("citypulse_only_databricks.gold.df_gold_incident").alias("i")
 
-    df_gold_borough_insights = df_gold_borough_insights.join(spark.read.table("citypulse_only_databricks.gold.acs_gold").alias("acs"), on = "borough", how = "left") # LEFT TAKVEZ
+    df_gold_borough_insights = df_gold_borough_insights.join(spark.read.table("citypulse_only_databricks.gold.acs_gold").alias("acs"), on = "borough", how = "left")
     df_gold_borough_insights = df_gold_borough_insights.join(spark.read.table("citypulse_only_databricks.gold.dohmh_gold").alias("dohmh"), on = "borough", how = "left")
-    df_gold_borough_insights = df_gold_borough_insights.join(spark.read.table("citypulse_only_databricks.gold.df_gold_complaint_unsanitary").alias("uns"), on = "borough", how = "left")
+    df_gold_borough_insights = df_gold_borough_insights.join(spark.read.table("citypulse_only_databricks.gold.nyc311_gold_complaint_unsanitary").alias("uns"), on = "borough", how = "left")
 
     df_gold_borough_insights = df_gold_borough_insights.withColumn(
         "incidents_per_pop", col("i.total_incidents")/col("acs.Total_Population")
